@@ -27,6 +27,7 @@ export default function Header({ user, tabs, active, onTab, onLogout }) {
   return (
     <header className="top">
       <div className="brand">
+        <img src="/emblem.png" alt="" className="brand-emblem" />
         <strong>נוכחות ומשימות</strong>
         <span className={`role-badge ${user.role}`}>
           {user.role === "commander" ? "מפקד" : "חייל"}

@@ -72,5 +72,11 @@ export const api = {
   reopenTask: (id) => request(`/tasks/${id}/reopen`, { method: "POST" }),
   deleteTask: (id) => request(`/tasks/${id}`, { method: "DELETE" }),
 
+  myShifts: (from, to) => request("/shifts/mine", { params: { from, to } }),
+  allShifts: (from, to) => request("/shifts", { params: { from, to } }),
+  setShift: (date, start, end) =>
+    request("/shifts", { method: "POST", body: { date, start, end } }),
+  deleteShift: (id) => request(`/shifts/${id}`, { method: "DELETE" }),
+
   audit: () => request("/audit"),
 };

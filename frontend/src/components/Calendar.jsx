@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../services/api.js";
 import { fmtDay, todayStr } from "../services/format.js";
+import ShiftBoard from "./ShiftBoard.jsx";
 import { hebrewDayLabel, hebrewMonthLabel, holidaysOn } from "../services/holidays.js";
 
 const WEEKDAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
@@ -65,7 +66,8 @@ export default function Calendar({ user }) {
   const sel = days.find((d) => d.key === selected);
 
   return (
-    <section>
+    <div className="cal-layout">
+    <section className="cal-main">
       <div className="cal-head">
         <button className="btn small" onClick={() => shift(-1)} aria-label="חודש קודם">
           ›
@@ -183,5 +185,7 @@ export default function Calendar({ user }) {
         </div>
       )}
     </section>
+    <ShiftBoard user={user} />
+    </div>
   );
 }

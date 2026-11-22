@@ -51,6 +51,7 @@ export default function Login({ onLogin }) {
   return (
     <div className="login-wrap">
       <form className={`login-card ${commander ? "commander" : ""}`} onSubmit={submit}>
+        <img src="/emblem.png" alt="סמל היחידה" className="emblem login-emblem" />
         <h1>{commander ? "מסך מפקד" : registering ? "הרשמת חייל חדש" : "מסך חייל"}</h1>
 
         <div className="subtabs" role="tablist" aria-label="סוג כניסה">

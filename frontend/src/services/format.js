@@ -63,8 +63,9 @@ export const fmtDay = (ymd) => (ymd ? fmtDate(ymd + "T12:00:00") : "—");
 export const ATT_STATUSES = [
   { id: "base", label: "בבסיס" },
   { id: "sick", label: "מחלה" },
-  { id: "vacation", label: "חופשה" },
   { id: "duty_out", label: "מחוץ לבסיס בתפקיד" },
+  { id: "vacation", label: "חופשה" },
+  { id: "special", label: "מיוחדת" },
 ];
 export const statusLabel = (id) => ATT_STATUSES.find((s) => s.id === (id || "base"))?.label || "—";
 

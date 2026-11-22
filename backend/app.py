@@ -1,14 +1,3 @@
-"""
-API לנוכחות ומשימות ביחידה (Flask + MongoDB).
-
-הרצה:
-    python -m pip install -r requirements.txt
-    (העתק את .env.example ל-.env ומלא את MONGO_URI)
-    python app.py
-
-משתמש המפקד נוצר אוטומטית: bensimon / Aa123456
-ניתן להירשם כמשתמש רגיל חדש או להוסיף חיילים דרך המפקד. הכל נשמר ב-MongoDB.
-"""
 import base64
 import datetime as dt
 import hashlib
@@ -19,7 +8,6 @@ import re
 import secrets
 import time
 from functools import wraps
-
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Flask, g, jsonify, request
@@ -58,7 +46,13 @@ ATT_STATUSES = {
     "sick": "מחלה",
     "vacation": "חופשה",
     "duty_out": "מחוץ לבסיס בתפקיד",
+    "special": "מיוחדת",
 }
+# משמרות: החייל בוחר שעות חופשיות, עד 6 שעות ליום
+MIN_SHIFT_MINUTES = 6 * 60  # מינימום משמרת
+MAX_SHIFT_MINUTES = 6 * 60  # מקסימום משמרת (שניהם 6 = בדיוק 6 שעות)
+LEGACY_SLOTS = {"morning": ("06:00", "12:00"), "noon": ("12:00", "18:00"), "evening": ("18:00", "24:00")}
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$|^24:00$")
 MAX_PHOTO_CHARS = 400_000
 PHOTO_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
 
@@ -89,6 +83,7 @@ attendance_c = mdb["attendance"]
 tasks_c = mdb["tasks"]
 audit_c = mdb["audit_log"]
 settings_c = mdb["settings"]
+shifts_c = mdb["shifts"]
 
 SECRET_KEY = None  # נקבע ב-init_db
 
@@ -175,6 +170,11 @@ def init_db():
         "user_id", unique=True, partialFilterExpression={"open": True}, name="one_open_per_user"
     )
     tasks_c.create_index("assigned_to")
+    try:
+        shifts_c.drop_index("one_shift_per_slot")  # אינדקס ישן של משמרות קבועות
+    except PyMongoError:
+        pass
+    shifts_c.create_index([("user_id", 1), ("date", 1)])
 
     if users_c.find_one({"username": COMMANDER_USERNAME}) is None:
         users_c.insert_one(
@@ -841,6 +841,94 @@ def delete_task(task_id):
     if tid:
         tasks_c.delete_one({"_id": tid})
         audit("task_delete", "task", tid)
+    return jsonify({"ok": True})
+
+
+# ----------------------------------------------------------------- shifts
+def to_minutes(t):
+    h, m = t.split(":")
+    return int(h) * 60 + int(m)
+
+
+def shift_row(r, names=None):
+    start, end = r.get("start"), r.get("end")
+    if not start and r.get("slot") in LEGACY_SLOTS:
+        start, end = LEGACY_SLOTS[r["slot"]]
+    row = {"id": str(r["_id"]), "date": r["date"], "start": start, "end": end}
+    if names is not None:
+        row["user_id"] = str(r["user_id"])
+        row["user_name"] = names.get(r["user_id"], "?")
+    return row
+
+
+def shift_range(args):
+    start, end = args.get("from"), args.get("to")
+    if not (start and end and valid_date(start) and valid_date(end)):
+        return None
+    return {"$gte": start, "$lte": end}
+
+
+@app.get("/api/shifts/mine")
+@auth_required("user")
+def my_shifts():
+    rng = shift_range(request.args)
+    if rng is None:
+        return error("טווח תאריכים לא תקין")
+    rows = shifts_c.find({"user_id": g.user["_id"], "date": rng}).sort("date", 1)
+    return jsonify([shift_row(r) for r in rows])
+
+
+@app.get("/api/shifts")
+@auth_required("commander")
+def all_shifts():
+    rng = shift_range(request.args)
+    if rng is None:
+        return error("טווח תאריכים לא תקין")
+    names = names_map()
+    rows = shifts_c.find({"date": rng}).sort([("date", 1), ("start", 1)])
+    return jsonify([shift_row(r, names) for r in rows])
+
+
+@app.post("/api/shifts")
+@auth_required("user")
+def set_shift():
+    """רישום (או עדכון) שעות הגעה ליום אחד. אורך המשמרת מוגבל לפי MIN/MAX_SHIFT_MINUTES."""
+    body = request.get_json(silent=True) or {}
+    date = str(body.get("date", ""))
+    start, end = str(body.get("start", "")), str(body.get("end", ""))
+    if not valid_date(date):
+        return error("תאריך לא תקין")
+    if not (TIME_RE.match(start) and TIME_RE.match(end)) or start == "24:00":
+        return error("שעות לא תקינות")
+    if end == "00:00":
+        end = "24:00"  # חצות בסוף היום
+    length = to_minutes(end) - to_minutes(start)
+    if length <= 0:
+        return error("שעת הסיום חייבת להיות אחרי שעת ההתחלה")
+    if length < MIN_SHIFT_MINUTES:
+        return error("משמרת חייבת להיות לפחות 6 שעות")
+    if length > MAX_SHIFT_MINUTES:
+        return error("משמרת יכולה להיות עד 6 שעות")
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=2))).date()  # קירוב לשעון ישראל
+    day = dt.date.fromisoformat(date)
+    if day < today - dt.timedelta(days=1):
+        return error("אי אפשר להירשם ליום שעבר")
+    if day > today + dt.timedelta(days=60):
+        return error("אפשר להירשם עד 60 יום קדימה")
+    # רישום אחד ליום לכל חייל: רישום חדש מחליף את הקודם
+    shifts_c.delete_many({"user_id": g.user["_id"], "date": date})
+    res = shifts_c.insert_one(
+        {"user_id": g.user["_id"], "date": date, "start": start, "end": end, "created_at": now_iso()}
+    )
+    return jsonify({"id": str(res.inserted_id)}), 201
+
+
+@app.delete("/api/shifts/<shift_id>")
+@auth_required("user")
+def delete_shift(shift_id):
+    sid = oid(shift_id)
+    if sid:
+        shifts_c.delete_one({"_id": sid, "user_id": g.user["_id"]})
     return jsonify({"ok": True})
 
 

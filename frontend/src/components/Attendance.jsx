@@ -32,7 +32,7 @@ function UserAttendance() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("base");
-  const now = useNow();
+  useNow(); // רענון שנייה-שנייה של משך השהייה
 
   const load = useCallback(
     () => api.myAttendance().then(setData).catch((e) => setError(e.message)),
@@ -76,17 +76,7 @@ function UserAttendance() {
   return (
     <section>
       <div className="punch-panel">
-        <div className="clock" aria-live="off">
-          {now.toLocaleTimeString("he-IL", { timeZone: TZ })}
-        </div>
-        <div className="muted">
-          {now.toLocaleDateString("he-IL", {
-            timeZone: TZ,
-            weekday: "long",
-            day: "numeric",
-            month: "long",
-          })}
-        </div>
+        <img src="/emblem.png" alt="סמל היחידה" className="emblem hero-emblem" />
 
         <p className="status-line">
           {present
@@ -94,21 +84,20 @@ function UserAttendance() {
             : "אינך רשום כנוכח"}
         </p>
 
-        <div className="status-picker" role="radiogroup" aria-label="היכן אתה נמצא">
-          {ATT_STATUSES.map((st) => (
-            <button
-              key={st.id}
-              type="button"
-              role="radio"
-              aria-checked={chosen === st.id}
-              className={chosen === st.id ? "active" : ""}
-              disabled={busy}
-              onClick={() => pickStatus(st.id)}
-            >
-              {st.label}
-            </button>
-          ))}
-        </div>
+        <label className="status-select">
+          <span>היכן אתה נמצא</span>
+          <select
+            value={chosen}
+            disabled={busy}
+            onChange={(e) => pickStatus(e.target.value)}
+          >
+            {ATT_STATUSES.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.label}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <button
           className={`punch ${present ? "out" : "in"}`}

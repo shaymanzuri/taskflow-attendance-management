@@ -69,7 +69,7 @@ function SoldierScreen({ user, onLogout, onUser }) {
       badge: alertCount(alerts),
       render: () => <Tasks user={user} />,
     },
-    { id: "calendar", label: "לוח שנה", render: () => <Calendar user={user} /> },
+    { id: "calendar", label: "משמרות", render: () => <Calendar user={user} /> },
     { id: "account", label: "החשבון שלי", render: () => <Account user={user} onUpdate={onUser} /> },
   ];
   return <Shell user={user} tabs={tabs} onLogout={onLogout} alerts={alerts} />;
@@ -85,7 +85,7 @@ function CommanderScreen({ user, onLogout, onUser }) {
       badge: alertCount(alerts),
       render: () => <Tasks user={user} />,
     },
-    { id: "calendar", label: "לוח שנה", render: () => <Calendar user={user} /> },
+    { id: "calendar", label: "משמרות", render: () => <Calendar user={user} /> },
     { id: "users", label: "חיילים", render: () => <Users /> },
     { id: "account", label: "החשבון שלי", render: () => <Account user={user} onUpdate={onUser} /> },
   ];
