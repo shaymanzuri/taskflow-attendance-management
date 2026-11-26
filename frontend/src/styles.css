@@ -414,3 +414,6 @@ label.check input { width: auto; }
 .login-wrap .link-btn { color: #ffb0a3; }
 .login-wrap .error { color: #ffb4a8; }
 .login-wrap :focus-visible { outline-color: #f08c7c; }
+
+.pill.warn { background: var(--late-bg); color: var(--danger); }
+.updated-tag { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }

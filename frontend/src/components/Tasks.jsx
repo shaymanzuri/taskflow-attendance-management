@@ -50,6 +50,34 @@ function dueNote(t) {
   return `בעוד ${diff} ימים`;
 }
 
+const FIELD_LABEL = {
+  title: "כותרת",
+  description: "פרטים",
+  start_date: "תאריך התחלה",
+  due_date: "תאריך יעד",
+  assigned_to: "אחראי",
+};
+
+// תג "עודכן" + מה השתנה
+function UpdatedTag({ t, onSeen }) {
+  if (!t.updated_fields || t.updated_fields.length === 0) return null;
+  return (
+    <div className="updated-tag" role="status">
+      <span className="pill warn">עודכן {fmtDateTime(t.updated_at)}</span>
+      {t.updated_fields.map((f) => (
+        <span key={f} className="pill info">
+          {FIELD_LABEL[f] || f} שונה
+        </span>
+      ))}
+      {onSeen && (
+        <button className="btn small ghost" onClick={onSeen}>
+          ראיתי
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ProgressBar({ value }) {
   return (
     <div className="progress-row">
@@ -186,6 +214,7 @@ function SoldierTask({ t, reload, onError }) {
         <div>
           <strong>{t.title}</strong>
           {t.description && <p className="muted">{t.description}</p>}
+          <UpdatedTag t={t} onSeen={() => run(() => api.taskSeen(t.id))} />
           <span className="due">
             {dateRange(t)}
             {editable ? ` · ${dueNote(t)}` : ""}
@@ -251,6 +280,32 @@ function CommanderTasks() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [notesFor, setNotesFor] = useState(null);
+  const [editId, setEditId] = useState(null);
+  const [editForm, setEditForm] = useState(EMPTY_FORM);
+
+  function startEdit(t) {
+    setEditId(t.id);
+    setEditForm({
+      title: t.title,
+      description: t.description || "",
+      assigned_to: t.assigned_to,
+      start_date: t.start_date || "",
+      due_date: t.due_date || "",
+    });
+  }
+  const setEdit = (k) => (e) => setEditForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function saveEdit(e) {
+    e.preventDefault();
+    setError("");
+    try {
+      await api.editTask(editId, editForm);
+      setEditId(null);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   useEffect(() => {
     api.users().then((u) => setUsers(u.filter((x) => x.role === "user" && x.active)));
@@ -379,6 +434,7 @@ function CommanderTasks() {
                         <strong>{t.title}</strong>
                         {t.description && <div className="muted">{t.description}</div>}
                         <div className="due">{dateRange(t)}</div>
+                        <UpdatedTag t={t} />
                       </td>
                       <td>{t.assignee_name}</td>
                       <td className="progress-cell">
@@ -414,6 +470,9 @@ function CommanderTasks() {
                             פתיחה מחדש
                           </button>
                         )}
+                        <button className="btn small" onClick={() => startEdit(t)}>
+                          עריכה
+                        </button>
                         <button
                           className="btn small ghost"
                           onClick={() => setNotesFor(notesFor === t.id ? null : t.id)}
@@ -430,6 +489,52 @@ function CommanderTasks() {
                         </button>
                       </td>
                     </tr>
+                    {editId === t.id && (
+                      <tr className="editing">
+                        <td colSpan={5}>
+                          <form className="task-form" onSubmit={saveEdit}>
+                            <label>
+                              כותרת
+                              <input value={editForm.title} onChange={setEdit("title")} required />
+                            </label>
+                            <label>
+                              למי
+                              <select value={editForm.assigned_to} onChange={setEdit("assigned_to")} required>
+                                {users.map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.full_name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              תאריך התחלה
+                              <input type="date" value={editForm.start_date} onChange={setEdit("start_date")} />
+                            </label>
+                            <label>
+                              תאריך יעד
+                              <input
+                                type="date"
+                                value={editForm.due_date}
+                                min={editForm.start_date || undefined}
+                                onChange={setEdit("due_date")}
+                                required
+                              />
+                            </label>
+                            <label className="wide">
+                              פרטים
+                              <input value={editForm.description} onChange={setEdit("description")} />
+                            </label>
+                            <div className="row-actions">
+                              <button className="btn primary">שמירת שינויים</button>
+                              <button type="button" className="btn ghost" onClick={() => setEditId(null)}>
+                                ביטול
+                              </button>
+                            </div>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
                     {notesFor === t.id && (
                       <tr className="editing">
                         <td colSpan={5}>

@@ -50,6 +50,24 @@ export default function Users() {
     }
   }
 
+  async function remove(u) {
+    if (
+      !window.confirm(
+        `למחוק את ${u.full_name} לגמרי?\nגם הנוכחות, המשימות והמשמרות שלו יימחקו, ואי אפשר לשחזר. אם אתה רוצה רק לחסום כניסה, עדיף להשבית.`
+      )
+    )
+      return;
+    setError("");
+    setNotice("");
+    try {
+      await api.deleteUser(u.id);
+      setNotice(`החייל ${u.full_name} נמחק`);
+      load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   async function resetPassword(u) {
     const password = window.prompt(`סיסמה חדשה עבור ${u.full_name} (לפחות 6 תווים):`);
     if (!password) return;
@@ -143,6 +161,9 @@ export default function Users() {
                     </button>
                     <button className="btn small ghost" onClick={() => toggleActive(u)}>
                       {u.active ? "השבתה" : "הפעלה"}
+                    </button>
+                    <button className="btn small danger" onClick={() => remove(u)}>
+                      מחיקה
                     </button>
                   </td>
                 </tr>

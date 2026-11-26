@@ -2,20 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api.js";
 import { fmtDay, todayStr } from "../services/format.js";
 
-const MIN_MIN = 6 * 60; // מינימום משמרת
-const MAX_MIN = 6 * 60; // מקסימום משמרת
 
 // בוקר / צהריים / ערב לפי שעת ההתחלה
 export function periodOf(start) {
   const h = Number((start || "00:00").slice(0, 2));
   return h < 12 ? "בוקר" : h < 17 ? "צהריים" : "ערב";
 }
-const addMinutes = (t, n) => {
-  const total = mins(t) + n;
-  if (total > 1440) return "";
-  const v = total === 1440 ? 0 : total;
-  return `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
-};
 function ShiftText({ start, end }) {
   return (
     <>
@@ -99,7 +91,7 @@ export default function ShiftBoard({ user }) {
       </div>
       <p className="muted shift-sub">
         {fmtDay(days[0])} – {fmtDay(days[6])}
-        {!commander && " · משמרת היא 6 שעות. בחר שעת התחלה."}
+        {!commander && " · בחר שעת התחלה וסיום חופשית."}
       </p>
 
       {error && <p className="error" role="alert">{error}</p>}
@@ -168,7 +160,7 @@ function SoldierDay({ date, label, today, mine, onChanged, onError }) {
   }, [mine?.start, mine?.end]);
 
   const len = lengthOf(start, end);
-  const invalid = len != null && (len < MIN_MIN || len > MAX_MIN);
+  const invalid = len != null && len <= 0;
   const dirty = start !== (mine?.start || "") || end !== (mine?.end === "24:00" ? "00:00" : mine?.end || "");
   const canSave = !!start && !!end && !invalid && !busy && dirty;
 
@@ -195,7 +187,6 @@ function SoldierDay({ date, label, today, mine, onChanged, onError }) {
           onChange={(e) => {
             const v = e.target.value;
             setStart(v);
-            if (v) setEnd(addMinutes(v, MIN_MIN)); // סיום אוטומטי 6 שעות אחרי ההתחלה
           }}
           aria-label={`${label} משעה`}
           disabled={past || busy}
@@ -211,11 +202,7 @@ function SoldierDay({ date, label, today, mine, onChanged, onError }) {
         {len != null && (
           <span className={`shift-len ${invalid ? "bad" : ""}`}>
             {invalid
-              ? len <= 0
-                ? "סיום לפני התחלה"
-                : len < MIN_MIN
-                ? `פחות מ-6 שעות (${fmtLen(len)})`
-                : `מעל 6 שעות (${fmtLen(len)})`
+              ? "סיום לפני התחלה"
               : `${fmtLen(len)} שעות`}
           </span>
         )}

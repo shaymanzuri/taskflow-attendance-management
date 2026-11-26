@@ -20,7 +20,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_env(path):
-    """טוען משתנים מקובץ .env (ללא חבילות חיצוניות)."""
     try:
         with open(path, encoding="utf-8-sig") as f:
             for line in f:
@@ -48,9 +47,7 @@ ATT_STATUSES = {
     "duty_out": "מחוץ לבסיס בתפקיד",
     "special": "מיוחדת",
 }
-# משמרות: החייל בוחר שעות חופשיות, עד 6 שעות ליום
-MIN_SHIFT_MINUTES = 6 * 60  # מינימום משמרת
-MAX_SHIFT_MINUTES = 6 * 60  # מקסימום משמרת (שניהם 6 = בדיוק 6 שעות)
+
 LEGACY_SLOTS = {"morning": ("06:00", "12:00"), "noon": ("12:00", "18:00"), "evening": ("18:00", "24:00")}
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$|^24:00$")
 MAX_PHOTO_CHARS = 400_000
@@ -64,7 +61,6 @@ if not MONGO_URI:
 
 app = Flask(__name__)
 
-# כתובות שמורשות לפנות ל-API (ה-frontend ב-Render + פיתוח מקומי)
 FRONTEND_URL = "https://taskflow-attendance-management-1.onrender.com"
 ALLOWED_ORIGINS = [
     o.strip()
@@ -85,7 +81,7 @@ audit_c = mdb["audit_log"]
 settings_c = mdb["settings"]
 shifts_c = mdb["shifts"]
 
-SECRET_KEY = None  # נקבע ב-init_db
+SECRET_KEY = None 
 
 
 # ---------------------------------------------------------------- helpers
@@ -592,6 +588,37 @@ def update_user(user_id):
     return jsonify({"ok": True})
 
 
+@app.route("/api/health", methods=["GET", "HEAD"])
+def health():
+    """נקודה קלה בלי הרשאה, בשביל שירות חיצוני שמעיר את השרת."""
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/users/<user_id>")
+@auth_required("commander")
+def delete_user(user_id):
+    """מחיקה מלאה של חייל, כולל הנוכחות, המשימות והמשמרות שלו."""
+    uid = oid(user_id)
+    target = users_c.find_one({"_id": uid}) if uid else None
+    if target is None:
+        return error("המשתמש לא נמצא", 404)
+    if target["role"] == "commander":
+        return error("אי אפשר למחוק מפקד", 403)
+    counts = {
+        "attendance": attendance_c.delete_many({"user_id": uid}).deleted_count,
+        "tasks": tasks_c.delete_many({"assigned_to": uid}).deleted_count,
+        "shifts": shifts_c.delete_many({"user_id": uid}).deleted_count,
+    }
+    users_c.delete_one({"_id": uid})
+    audit(
+        "user_delete",
+        "user",
+        uid,
+        f'{target.get("username", "")} (נוכחות {counts["attendance"]}, משימות {counts["tasks"]}, משמרות {counts["shifts"]})',
+    )
+    return jsonify({"ok": True})
+
+
 # ------------------------------------------------------------------ tasks
 def valid_date(value):
     try:
@@ -615,6 +642,8 @@ def task_rows(query):
             "created_at": t["created_at"],
             "submitted_at": t.get("submitted_at"),
             "completed_at": t.get("completed_at"),
+            "updated_at": t.get("updated_at"),
+            "updated_fields": t.get("updated_fields", []),
             "assigned_to": str(t["assigned_to"]),
             "assignee_name": names.get(t["assigned_to"], "?"),
             "notes": [
@@ -690,6 +719,77 @@ def create_task():
         }
     )
     return jsonify({"id": str(res.inserted_id)}), 201
+
+
+TASK_FIELD_LABELS = {
+    "title": "כותרת",
+    "description": "פרטים",
+    "start_date": "תאריך התחלה",
+    "due_date": "תאריך יעד",
+    "assigned_to": "אחראי",
+}
+
+
+@app.patch("/api/tasks/<task_id>")
+@auth_required("commander")
+def edit_task(task_id):
+    tid, task = load_task(task_id)
+    if task is None:
+        return error("המשימה לא נמצאה", 404)
+    body = request.get_json(silent=True) or {}
+
+    title = str(body.get("title", task["title"])).strip()
+    if not title:
+        return error("יש להזין כותרת למשימה")
+    description = str(body.get("description", task.get("description", ""))).strip()
+    start = (body.get("start_date", task.get("start_date")) or None)
+    due = (body.get("due_date", task.get("due_date")) or None)
+    if not due:
+        return error("יש לבחור תאריך יעד")
+    if not valid_date(due) or (start and not valid_date(start)):
+        return error("תאריך לא תקין")
+    if start and start > due:
+        return error("תאריך ההתחלה לא יכול להיות אחרי תאריך היעד")
+
+    assignee_id = task["assigned_to"]
+    if "assigned_to" in body:
+        aid = oid(body.get("assigned_to"))
+        assignee = users_c.find_one({"_id": aid, "active": True, "role": "user"}) if aid else None
+        if assignee is None:
+            return error("יש לבחור חייל פעיל")
+        assignee_id = assignee["_id"]
+
+    new = {
+        "title": title,
+        "description": description,
+        "start_date": start,
+        "due_date": due,
+        "assigned_to": assignee_id,
+    }
+    changed = [k for k, v in new.items() if task.get(k) != v and not (k in ("description",) and not task.get(k) and not v)]
+    if not changed:
+        return jsonify({"ok": True, "changed": []})
+
+    # מצטבר: אם החייל עוד לא ראה עדכון קודם, התג כולל את כל מה שהשתנה מאז
+    prev = task.get("updated_fields", [])
+    fields = list(dict.fromkeys(prev + changed))
+    new.update({"updated_at": now_iso(), "updated_fields": fields})
+    tasks_c.update_one({"_id": tid}, {"$set": new})
+    audit("task_edit", "task", tid, ", ".join(TASK_FIELD_LABELS[k] for k in changed))
+    return jsonify({"ok": True, "changed": changed})
+
+
+@app.post("/api/tasks/<task_id>/seen")
+@auth_required("user")
+def task_seen(task_id):
+    """החייל ראה את העדכון: מנקים את התג."""
+    tid, task = load_task(task_id)
+    if task is None:
+        return error("המשימה לא נמצאה", 404)
+    if task["assigned_to"] != g.user["_id"]:
+        return error("אין הרשאה לפעולה הזו", 403)
+    tasks_c.update_one({"_id": tid}, {"$set": {"updated_fields": []}})
+    return jsonify({"ok": True})
 
 
 @app.post("/api/tasks/<task_id>/progress")
@@ -892,7 +992,7 @@ def all_shifts():
 @app.post("/api/shifts")
 @auth_required("user")
 def set_shift():
-    """רישום (או עדכון) שעות הגעה ליום אחד. אורך המשמרת מוגבל לפי MIN/MAX_SHIFT_MINUTES."""
+    """רישום (או עדכון) שעות הגעה ליום אחד. כל שעת התחלה וסיום מותרת, בלי הגבלת אורך."""
     body = request.get_json(silent=True) or {}
     date = str(body.get("date", ""))
     start, end = str(body.get("start", "")), str(body.get("end", ""))
@@ -905,10 +1005,6 @@ def set_shift():
     length = to_minutes(end) - to_minutes(start)
     if length <= 0:
         return error("שעת הסיום חייבת להיות אחרי שעת ההתחלה")
-    if length < MIN_SHIFT_MINUTES:
-        return error("משמרת חייבת להיות לפחות 6 שעות")
-    if length > MAX_SHIFT_MINUTES:
-        return error("משמרת יכולה להיות עד 6 שעות")
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=2))).date()  # קירוב לשעון ישראל
     day = dt.date.fromisoformat(date)
     if day < today - dt.timedelta(days=1):

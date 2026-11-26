@@ -60,9 +60,13 @@ export const api = {
   createUser: (body) => request("/users", { method: "POST", body }),
   updateUser: (id, body) => request(`/users/${id}`, { method: "PATCH", body }),
 
+  deleteUser: (id) => request(`/users/${id}`, { method: "DELETE" }),
+
   myTasks: () => request("/tasks/mine"),
   allTasks: () => request("/tasks"),
   createTask: (body) => request("/tasks", { method: "POST", body }),
+  editTask: (id, body) => request(`/tasks/${id}`, { method: "PATCH", body }),
+  taskSeen: (id) => request(`/tasks/${id}/seen`, { method: "POST" }),
   completeTask: (id) => request(`/tasks/${id}/complete`, { method: "POST" }),
   setProgress: (id, progress) =>
     request(`/tasks/${id}/progress`, { method: "POST", body: { progress } }),
