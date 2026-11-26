@@ -129,7 +129,10 @@ function UserAttendance() {
                 <tr key={r.id}>
                   <td>{fmtDate(r.check_in)}</td>
                   <td>{fmtTime(r.check_in)}</td>
-                  <td>{r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}</td>
+                  <td>
+                    {r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}
+                    {r.auto_closed && <div className="pill red small-pill">יציאה אוטומטית - כנראה נשכח</div>}
+                  </td>
                   <td>{duration(r.check_in, r.check_out)}</td>
                   <td>{statusLabel(r.status)}</td>
                 </tr>
@@ -173,6 +176,7 @@ function CommanderAttendance() {
 function NowBoard() {
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(
     () => api.attendanceNow().then(setRows).catch((e) => setError(e.message)),
@@ -184,28 +188,59 @@ function NowBoard() {
     return () => clearInterval(t);
   }, [load]);
 
+  async function closeStuck(r) {
+    if (
+      !window.confirm(
+        `לסגור עכשיו את הנוכחות של ${r.full_name}?\nהוא רשום כנכנס כבר ${r.hours_open} שעות ברצף. אם לא תסגור ידנית, המערכת תסגור זאת אוטומטית לבד אחרי 12 שעות.`
+      )
+    )
+      return;
+    setBusyId(r.attendance_id);
+    setError("");
+    try {
+      await api.forceCheckout(r.attendance_id);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   if (error) return <p className="error">{error}</p>;
   if (!rows) return <p className="muted">טוען…</p>;
   if (rows.length === 0)
     return <p className="empty">אין עדיין חיילים במערכת. הוסף אותם בלשונית "חיילים".</p>;
 
   const present = rows.filter((r) => r.present).length;
+  const stuck = rows.filter((r) => r.stuck);
 
   return (
     <>
       <div className="count-line">
         <strong>{present}</strong> מתוך <strong>{rows.length}</strong> נמצאים בבסיס
       </div>
+
+      {stuck.length > 0 && (
+        <p className="error" role="alert">
+          {stuck.length} {stuck.length === 1 ? "חייל רשום" : "חיילים רשומים"} כנוכחים ברצף
+          קרוב ל-12 שעות וכנראה שכחו לבצע יציאה. המערכת תסגור זאת אוטומטית, או שאפשר לסגור ידנית עכשיו.
+        </p>
+      )}
+
       <div className="soldier-grid">
         {rows.map((r) => {
           const label = r.present ? "בבסיס" : r.checked_in ? statusLabel(r.status) : "לא נוכח";
           return (
-            <article key={r.id} className={`soldier-card ${r.present ? "present" : "absent"}`}>
+            <article
+              key={r.id}
+              className={`soldier-card ${r.present ? "present" : "absent"} ${r.stuck ? "stuck" : ""}`}
+            >
               <Avatar
                 name={r.full_name}
                 photo={r.photo}
                 size={76}
-                ring={r.present ? "green" : "red"}
+                ring={r.stuck ? "red" : r.present ? "green" : "red"}
               />
               <strong>{r.full_name}</strong>
               <span className={`pill ${r.present ? "green" : "red"}`}>{label}</span>
@@ -217,6 +252,18 @@ function NowBoard() {
                   : "עדיין לא נרשמה נוכחות"}
               </small>
               <small className="muted">משימות פתוחות: {r.open_tasks}</small>
+              {r.stuck && (
+                <>
+                  <span className="pill red">רשום {r.hours_open} שעות ברצף - ייסגר אוטומטית בקרוב</span>
+                  <button
+                    className="btn small danger"
+                    disabled={busyId === r.attendance_id}
+                    onClick={() => closeStuck(r)}
+                  >
+                    סגירה עכשיו (לא לחכות)
+                  </button>
+                </>
+              )}
             </article>
           );
         })}
@@ -257,7 +304,7 @@ function Report() {
 
   function exportCsv() {
     downloadCsv(`attendance_${from}_${to}.csv`, [
-      ["שם", "תאריך", "כניסה", "יציאה", "משך", "סטטוס"],
+      ["שם", "תאריך", "כניסה", "יציאה", "משך", "סטטוס", "הערה"],
       ...rows.map((r) => [
         r.full_name,
         fmtDate(r.check_in),
@@ -265,6 +312,7 @@ function Report() {
         r.check_out ? fmtTime(r.check_out) : "",
         r.check_out ? duration(r.check_in, r.check_out) : "",
         statusLabel(r.status),
+        r.auto_closed ? "כנראה נשכחה יציאה - נסגר אוטומטית" : "",
       ]),
     ]);
   }
@@ -312,6 +360,7 @@ function Report() {
                 <th>יציאה</th>
                 <th>משך</th>
                 <th>סטטוס</th>
+                <th>הערה</th>
                 <th></th>
               </tr>
             </thead>
@@ -335,6 +384,11 @@ function Report() {
                     <td>{r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}</td>
                     <td>{duration(r.check_in, r.check_out)}</td>
                     <td>{statusLabel(r.status)}</td>
+                    <td>
+                      {r.auto_closed && (
+                        <span className="pill red small-pill">כנראה נשכחה יציאה</span>
+                      )}
+                    </td>
                     <td>
                       <button className="btn small ghost" onClick={() => setEditing(r.id)}>
                         תיקון
@@ -379,7 +433,7 @@ function EditRow({ rec, onCancel, onSaved }) {
   return (
     <tr className="editing">
       <td>{rec.full_name}</td>
-      <td colSpan={6}>
+      <td colSpan={7}>
         <div className="edit-grid">
           <label>
             כניסה

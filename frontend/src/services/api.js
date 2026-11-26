@@ -52,6 +52,8 @@ export const api = {
   checkOut: () => request("/attendance/check-out", { method: "POST" }),
   myAttendance: () => request("/attendance/mine"),
   attendanceNow: () => request("/attendance/today"),
+  forceCheckout: (id, check_out) =>
+    request(`/attendance/${id}/force-checkout`, { method: "POST", body: { check_out } }),
   attendanceReport: (params) => request("/attendance/report", { params }),
   editAttendance: (id, body) =>
     request(`/attendance/${id}`, { method: "PATCH", body }),

@@ -40,6 +40,7 @@ TOKEN_HOURS = 12
 MIN_PASSWORD = 6
 UTC = dt.timezone.utc
 
+MAX_OPEN_HOURS = 12  # כניסה פתוחה יותר מזה נסגרת אוטומטית (כנראה נשכחה)
 ATT_STATUSES = {
     "base": "בבסיס",
     "sick": "מחלה",
@@ -351,6 +352,27 @@ def set_my_photo():
 
 
 # ------------------------------------------------------------- attendance
+def auto_close_stuck_attendance():
+    """סוגר אוטומטית כניסות שנשארו פתוחות יותר מ-MAX_OPEN_HOURS (כנראה נשכחו).
+    מופעל בלי צורך בתזמון נפרד - בכל קריאה שרלוונטי לה שהנתונים יהיו עדכניים."""
+    cutoff_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=MAX_OPEN_HOURS)).isoformat()
+    stuck = list(attendance_c.find({"open": True, "check_in": {"$lt": cutoff_iso}}))
+    for rec in stuck:
+        auto_out = parse_iso(rec["check_in"]) + dt.timedelta(hours=MAX_OPEN_HOURS)
+        attendance_c.update_one(
+            {"_id": rec["_id"]},
+            {
+                "$set": {
+                    "check_out": auto_out.isoformat(),
+                    "open": False,
+                    "auto_closed": True,
+                    "close_reason": "כנראה נשכחה יציאה - נסגר אוטומטית אחרי 12 שעות",
+                }
+            },
+        )
+        audit("attendance_auto_close", "attendance", rec["_id"], f'נפתח ב-{rec["check_in"]}')
+
+
 def read_status(body, default="base"):
     status = body.get("status", default)
     return status if status in ATT_STATUSES else None
@@ -362,6 +384,7 @@ def check_in():
     status = read_status(request.get_json(silent=True) or {})
     if status is None:
         return error("סטטוס לא תקין")
+    auto_close_stuck_attendance()
     try:
         attendance_c.insert_one(
             {
@@ -403,12 +426,39 @@ def check_out():
     return jsonify({"ok": True})
 
 
+@app.post("/api/attendance/<rec_id>/force-checkout")
+@auth_required("commander")
+def force_checkout(rec_id):
+    """המפקד סוגר ידנית נוכחות שנשארה פתוחה (חייל ששכח לצאת)."""
+    rid = oid(rec_id)
+    rec = attendance_c.find_one({"_id": rid, "open": True}) if rid else None
+    if rec is None:
+        return error("אין כניסה פתוחה כזו", 404)
+    body = request.get_json(silent=True) or {}
+    if body.get("check_out"):
+        try:
+            new_out = parse_iso(body["check_out"])
+        except ValueError:
+            return error("זמן לא תקין")
+    else:
+        new_out = dt.datetime.now(dt.timezone.utc)
+    if new_out <= parse_iso(rec["check_in"]):
+        return error("זמן היציאה חייב להיות אחרי זמן הכניסה")
+    attendance_c.update_one(
+        {"_id": rid}, {"$set": {"check_out": new_out.isoformat(), "open": False}}
+    )
+    audit("attendance_force_checkout", "attendance", rid, f'נסגר ע"י המפקד, היה פתוח מ-{rec["check_in"]}')
+    return jsonify({"ok": True})
+
+
 def att_row(r):
     return {
         "id": str(r["_id"]),
         "check_in": r["check_in"],
         "check_out": r["check_out"],
         "status": r.get("status", "base"),
+        "auto_closed": r.get("auto_closed", False),
+        "close_reason": r.get("close_reason"),
     }
 
 
@@ -424,11 +474,16 @@ def my_attendance():
 @app.get("/api/attendance/today")
 @auth_required("commander")
 def attendance_now():
+    auto_close_stuck_attendance()
     result = []
+    now = dt.datetime.now(dt.timezone.utc)
     for u in users_c.find({"active": True, "role": "user"}).sort("full_name", 1):
         last = attendance_c.find_one({"user_id": u["_id"]}, sort=[("check_in", -1)])
         checked_in = bool(last) and last["check_out"] is None
         status = last.get("status", "base") if checked_in else None
+        hours_open = None
+        if checked_in:
+            hours_open = (now - parse_iso(last["check_in"])).total_seconds() / 3600
         result.append(
             {
                 "id": str(u["_id"]),
@@ -439,6 +494,9 @@ def attendance_now():
                 "checked_in": checked_in,
                 "status": status,
                 "since": last["check_in"] if checked_in else None,
+                "attendance_id": str(last["_id"]) if checked_in else None,
+                "hours_open": round(hours_open, 1) if hours_open is not None else None,
+                "stuck": bool(checked_in and hours_open is not None and hours_open > MAX_OPEN_HOURS - 1),
                 "last_check_out": last["check_out"] if last else None,
                 "open_tasks": tasks_c.count_documents({"assigned_to": u["_id"], "status": "open"}),
             }
@@ -474,6 +532,8 @@ def attendance_report():
                 "check_in": r["check_in"],
                 "check_out": r["check_out"],
                 "status": r.get("status", "base"),
+                "auto_closed": r.get("auto_closed", False),
+                "close_reason": r.get("close_reason"),
             }
             for r in rows
         ]
@@ -590,7 +650,9 @@ def update_user(user_id):
 
 @app.route("/api/health", methods=["GET", "HEAD"])
 def health():
-    """נקודה קלה בלי הרשאה, בשביל שירות חיצוני שמעיר את השרת."""
+    """נקודה קלה בלי הרשאה, בשביל שירות חיצוני שמעיר את השרת.
+    גם מנצלת את הפנייה התכופה כדי לסגור נוכחויות שנשכחו."""
+    auto_close_stuck_attendance()
     return jsonify({"ok": True})
 
 

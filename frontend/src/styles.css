@@ -417,3 +417,7 @@ label.check input { width: auto; }
 
 .pill.warn { background: var(--late-bg); color: var(--danger); }
 .updated-tag { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+
+.soldier-card.stuck { border-color: var(--danger); }
+
+.small-pill { font-size: .75rem; padding: 1px 8px; margin-top: 4px; }
