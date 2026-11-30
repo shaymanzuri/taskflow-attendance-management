@@ -1238,25 +1238,10 @@ def set_shift():
 
 
 @app.delete("/api/shifts/<shift_id>")
-@auth_required("user", "commander")
+@auth_required("user")
 def delete_shift(shift_id):
-    """חייל מבטל רישום של עצמו. מפקד יכול למחוק רישום של כל חייל (נשמר ביומן)."""
     sid = oid(shift_id)
-    if not sid:
-        return jsonify({"ok": True})
-    if g.user["role"] == "commander":
-        rec = shifts_c.find_one({"_id": sid})
-        if rec is None:
-            return error("הרישום לא נמצא", 404)
-        shifts_c.delete_one({"_id": sid})
-        audit(
-            "shift_delete",
-            "shift",
-            sid,
-            f"{names_map().get(rec['user_id'], '?')} | {rec.get('date')} | {rec.get('kind', 'work')} "
-            f"| {rec.get('start')}-{rec.get('end')}",
-        )
-    else:
+    if sid:
         shifts_c.delete_one({"_id": sid, "user_id": g.user["_id"]})
     return jsonify({"ok": True})
 
