@@ -411,13 +411,37 @@ def _parse_allowed_networks(raw):
 ALLOWED_BASE_NETS = _parse_allowed_networks(ALLOWED_BASE_IPS_RAW)
 
 
+def _strip_port(raw):
+    """'1.2.3.4:5678' -> '1.2.3.4' ; '[::1]:80' -> '::1'."""
+    raw = (raw or "").strip()
+    if raw.startswith("[") and "]" in raw:
+        return raw[1 : raw.index("]")]
+    if raw.count(":") == 1 and "." in raw:
+        return raw.split(":", 1)[0]
+    return raw
+
+
 def client_ip():
-    """כתובת ה-IP של הלקוח. מאחורי Proxy (כמו Render) לוקחים את הערך ב-X-Forwarded-For
-    במיקום שה-Proxy שלנו הוסיף (מהסוף), ולא את הערך הראשון שהלקוח יכול לזייף בעצמו."""
-    forwarded = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
-    raw = forwarded[-TRUSTED_PROXY_HOPS] if len(forwarded) >= TRUSTED_PROXY_HOPS else request.remote_addr
+    """כתובת ה-IP של הלקוח.
+
+    ב-Render הבקשה עוברת דרך Cloudflare ועוד שרת ביניים, ושניהם מוסיפים כתובות ל-X-Forwarded-For,
+    ולכן הכתובת האחרונה ברשימה היא של ה-Proxy ולא של המחשב שלך (וזו הייתה הסיבה לחסימה גם בבסיס).
+    Cloudflare מציב את כתובת הלקוח האמיתית ב-CF-Connecting-IP / True-Client-IP ומחליף כל ערך שהלקוח
+    ניסה לשלוח, ולכן אלה הכותרות שבהן משתמשים קודם. רק אם אין אותן (למשל בהרצה מקומית או מאחורי
+    Proxy אחר) חוזרים ל-X-Forwarded-For לפי TRUSTED_PROXY_HOPS."""
+    raw = ""
+    for header in ("CF-Connecting-IP", "True-Client-IP"):
+        raw = request.headers.get(header, "").strip()
+        if raw:
+            break
+    if not raw:
+        forwarded = [
+            p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()
+        ]
+        hops = max(1, TRUSTED_PROXY_HOPS)
+        raw = forwarded[-hops] if len(forwarded) >= hops else request.remote_addr
     try:
-        return ipaddress.ip_address(raw)
+        return ipaddress.ip_address(_strip_port(raw))
     except ValueError:
         return None
 
@@ -437,6 +461,12 @@ def base_allowed():
 BASE_DENIED_MSG = 'אפשר לרשום נוכחות "בבסיס" רק ממחשבי היחידה. ממכשיר אחר אפשר לבחור סטטוס אחר.'
 
 
+def base_denied_message():
+    """הודעת החסימה, כולל הכתובת שהשרת זיהה - כדי שאפשר יהיה להוסיף אותה ל-ALLOWED_BASE_IPS."""
+    ip = client_ip()
+    return BASE_DENIED_MSG + (f" (הכתובת שזוהתה: {ip})" if ip else "")
+
+
 @app.get("/api/my-ip")
 @auth_required()
 def my_ip():
@@ -446,6 +476,8 @@ def my_ip():
             "detected_ip": str(client_ip()),
             "remote_addr": request.remote_addr,
             "x_forwarded_for": request.headers.get("X-Forwarded-For", ""),
+            "cf_connecting_ip": request.headers.get("CF-Connecting-IP", ""),
+            "true_client_ip": request.headers.get("True-Client-IP", ""),
             "restriction_active": bool(ALLOWED_BASE_NETS),
             "base_allowed": base_allowed(),
         }
@@ -459,7 +491,7 @@ def check_in():
     if status is None:
         return error("סטטוס לא תקין")
     if status == "base" and not base_allowed():
-        return error(BASE_DENIED_MSG, 403)
+        return error(base_denied_message(), 403)
     auto_close_stuck_attendance()
     try:
         attendance_c.insert_one(
@@ -483,7 +515,7 @@ def change_status():
     if status is None:
         return error("סטטוס לא תקין")
     if status == "base" and not base_allowed():
-        return error(BASE_DENIED_MSG, 403)
+        return error(base_denied_message(), 403)
     res = attendance_c.update_one(
         {"user_id": g.user["_id"], "open": True}, {"$set": {"status": status}}
     )
@@ -1206,10 +1238,25 @@ def set_shift():
 
 
 @app.delete("/api/shifts/<shift_id>")
-@auth_required("user")
+@auth_required("user", "commander")
 def delete_shift(shift_id):
+    """חייל מבטל רישום של עצמו. מפקד יכול למחוק רישום של כל חייל (נשמר ביומן)."""
     sid = oid(shift_id)
-    if sid:
+    if not sid:
+        return jsonify({"ok": True})
+    if g.user["role"] == "commander":
+        rec = shifts_c.find_one({"_id": sid})
+        if rec is None:
+            return error("הרישום לא נמצא", 404)
+        shifts_c.delete_one({"_id": sid})
+        audit(
+            "shift_delete",
+            "shift",
+            sid,
+            f"{names_map().get(rec['user_id'], '?')} | {rec.get('date')} | {rec.get('kind', 'work')} "
+            f"| {rec.get('start')}-{rec.get('end')}",
+        )
+    else:
         shifts_c.delete_one({"_id": sid, "user_id": g.user["_id"]})
     return jsonify({"ok": True})
 

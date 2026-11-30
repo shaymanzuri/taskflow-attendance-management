@@ -15,12 +15,23 @@ export const fmtTime = (iso) =>
 // תאריך של רגע מסוים (YYYY-MM-DD) לפי שעון ישראל
 const ymdIL = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
 
-// תאריך הרישום: אם היציאה ביום אחר (למשל כניסה ב-21:00 ויציאה אחרי חצות) מציג את שני התאריכים
+// תאריך הרישום: אם היציאה ביום אחר (למשל כניסה ב-18:00 ויציאה ב-01:00 בלילה) מציג את שני התאריכים
+// בצורה מקוצרת: 26-27.11.2026 (אותו חודש), 30.11-01.12.2026 (חודשים שונים), או תאריכים מלאים (שנים שונות).
 export function fmtDateSpan(checkIn, checkOut) {
   if (!checkIn) return "—";
-  if (!checkOut || ymdIL(checkIn) === ymdIL(checkOut)) return fmtDate(checkIn);
-  return `${fmtDate(checkIn)} – ${fmtDate(checkOut)}`;
+  const a = ymdIL(checkIn);
+  const b = checkOut ? ymdIL(checkOut) : a;
+  if (a === b) return fmtDate(checkIn);
+  const [ay, am, ad] = a.split("-");
+  const [by, bm, bd] = b.split("-");
+  if (ay !== by) return `${ad}.${am}.${ay}-${bd}.${bm}.${by}`;
+  if (am !== bm) return `${ad}.${am}-${bd}.${bm}.${by}`;
+  return `${ad}-${bd}.${bm}.${by}`;
 }
+
+// האם הרישום גולש מעל חצות (כניסה ויציאה בימים שונים)
+export const crossesMidnight = (checkIn, checkOut) =>
+  !!checkIn && !!checkOut && ymdIL(checkIn) !== ymdIL(checkOut);
 
 export const fmtDateTime = (iso) =>
   iso ? `${fmtDate(iso)} ${fmtTime(iso)}` : "—";

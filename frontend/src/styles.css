@@ -425,3 +425,12 @@ label.check input { width: auto; }
 .soldier-card.stuck { border-color: var(--danger); }
 
 .small-pill { font-size: .75rem; padding: 1px 8px; margin-top: 4px; }
+
+/* ---------- תוספות: תאריך גולש, מחיקת משמרת ע"י מפקד ---------- */
+.date-span { unicode-bidi: isolate; white-space: nowrap; }
+.pill.night-pill { background: #e8eefb; color: #2f4a86; margin-top: 4px; }
+.shift-del { margin-inline-start: auto; padding: 1px 8px; font-size: .8rem; }
+.shift-off.kind-vacation { color: #2f7d4f; }
+.shift-off.kind-release { color: #8a5a00; }
+.shift-off.kind-course { color: #2f4a86; }
+td .row-actions { margin-top: 6px; }

@@ -29,12 +29,15 @@ export const SHIFT_KINDS = [
 ];
 const kindLabel = (id) => SHIFT_KINDS.find((k) => k.id === id)?.label || "";
 
+// רישום "work" מציג שעות (+ בוקר/צהריים/ערב). כל סוג אחר (חופש, הפנייה, קורס, תפקיד חוץ)
+// מוצג בשמו המלא ובלי "בוקר" - וכך המפקד רואה בדיוק מה החייל דיווח.
 function ShiftInfo({ shift }) {
-  return !shift.kind || shift.kind === "work" ? (
-    <ShiftText start={shift.start} end={shift.end} />
-  ) : (
-    <span className="shift-off">{kindLabel(shift.kind)}</span>
-  );
+  const kind = shift.kind || "work";
+  if (kind !== "work") {
+    return <span className={`shift-off kind-${kind}`}>{kindLabel(kind) || kind}</span>;
+  }
+  if (!shift.start || !shift.end) return <span className="muted">ללא שעות</span>;
+  return <ShiftText start={shift.start} end={shift.end} />;
 }
 
 const WEEKDAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
@@ -117,7 +120,15 @@ export default function ShiftBoard({ user }) {
       <div className="shift-list">
         {days.map((date, i) =>
           commander ? (
-            <CommanderDay key={date} date={date} label={WEEKDAYS[i]} today={today} list={byDay[date] || []} />
+            <CommanderDay
+              key={date}
+              date={date}
+              label={WEEKDAYS[i]}
+              today={today}
+              list={byDay[date] || []}
+              onChanged={load}
+              onError={setError}
+            />
           ) : (
             <SoldierDay
               key={date}
@@ -146,7 +157,23 @@ function DayLabel({ date, label, today }) {
   );
 }
 
-function CommanderDay({ date, label, today, list }) {
+function CommanderDay({ date, label, today, list, onChanged, onError }) {
+  const [busyId, setBusyId] = useState(null);
+
+  async function remove(x) {
+    if (!window.confirm(`למחוק את הרישום של ${x.user_name} ל-${date.slice(8)}/${date.slice(5, 7)}?`)) return;
+    setBusyId(x.id);
+    onError("");
+    try {
+      await api.deleteShift(x.id);
+      await onChanged();
+    } catch (e) {
+      onError(e.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className={`shift-row ${list.length ? "has" : ""}`}>
       <DayLabel date={date} label={label} today={today} />
@@ -158,6 +185,15 @@ function CommanderDay({ date, label, today, list }) {
             <span key={x.id} className="shift-person">
               <span>{x.user_name}</span>
               <ShiftInfo shift={x} />
+              <button
+                className="btn small danger shift-del"
+                disabled={busyId === x.id}
+                onClick={() => remove(x)}
+                aria-label={`מחיקת הרישום של ${x.user_name}`}
+                title="מחיקת הרישום"
+              >
+                מחיקה
+              </button>
             </span>
           ))}
         </div>

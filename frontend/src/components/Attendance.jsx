@@ -7,6 +7,7 @@ import {
   TZ,
   fmtDate,
   fmtDateSpan,
+  crossesMidnight,
   fmtTime,
   duration,
   toLocalInput,
@@ -135,7 +136,9 @@ function UserAttendance() {
             <tbody>
               {data.records.map((r) => (
                 <tr key={r.id}>
-                  <td>{fmtDateSpan(r.check_in, r.check_out)}</td>
+                  <td>
+                    <span dir="ltr" className="date-span">{fmtDateSpan(r.check_in, r.check_out)}</span>
+                  </td>
                   <td>{fmtTime(r.check_in)}</td>
                   <td>
                     {r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}
@@ -322,6 +325,7 @@ function Report() {
     setError("");
     try {
       await api.deleteAttendance(r.id, reason.trim());
+      setEditing(null);
       load();
     } catch (e) {
       setError(e.message);
@@ -380,14 +384,13 @@ function Report() {
           <table>
             <thead>
               <tr>
-                <th>שם</th>
+                <th>שם / פעולות</th>
                 <th>תאריך</th>
                 <th>כניסה</th>
                 <th>יציאה</th>
                 <th>משך</th>
                 <th>סטטוס</th>
                 <th>הערה</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -397,6 +400,7 @@ function Report() {
                     key={r.id}
                     rec={r}
                     onCancel={() => setEditing(null)}
+                    onDelete={() => removeRecord(r)}
                     onSaved={() => {
                       setEditing(null);
                       load();
@@ -404,8 +408,25 @@ function Report() {
                   />
                 ) : (
                   <tr key={r.id}>
-                    <td>{r.full_name}</td>
-                    <td>{fmtDateSpan(r.check_in, r.check_out)}</td>
+                    <td>
+                      <strong>{r.full_name}</strong>
+                      <div className="row-actions">
+                        <button className="btn small ghost" onClick={() => setEditing(r.id)}>
+                          תיקון
+                        </button>
+                        <button className="btn small danger" onClick={() => removeRecord(r)}>
+                          מחיקה
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <span dir="ltr" className="date-span">{fmtDateSpan(r.check_in, r.check_out)}</span>
+                      {crossesMidnight(r.check_in, r.check_out) && (
+                        <div>
+                          <span className="pill small-pill night-pill">גלש ליום הבא</span>
+                        </div>
+                      )}
+                    </td>
                     <td>{fmtTime(r.check_in)}</td>
                     <td>{r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}</td>
                     <td>{duration(r.check_in, r.check_out)}</td>
@@ -414,14 +435,6 @@ function Report() {
                       {r.auto_closed && (
                         <span className="pill red small-pill">כנראה נשכחה יציאה</span>
                       )}
-                    </td>
-                    <td>
-                      <button className="btn small ghost" onClick={() => setEditing(r.id)}>
-                        תיקון
-                      </button>{" "}
-                      <button className="btn small danger" onClick={() => removeRecord(r)}>
-                        מחיקה
-                      </button>
                     </td>
                   </tr>
                 )
@@ -434,7 +447,7 @@ function Report() {
   );
 }
 
-function EditRow({ rec, onCancel, onSaved }) {
+function EditRow({ rec, onCancel, onSaved, onDelete }) {
   const [ci, setCi] = useState(toLocalInput(rec.check_in));
   const [co, setCo] = useState(toLocalInput(rec.check_out));
   const [st, setSt] = useState(rec.status || "base");
@@ -461,8 +474,10 @@ function EditRow({ rec, onCancel, onSaved }) {
 
   return (
     <tr className="editing">
-      <td>{rec.full_name}</td>
-      <td colSpan={7}>
+      <td>
+        <strong>{rec.full_name}</strong>
+      </td>
+      <td colSpan={6}>
         <div className="edit-grid">
           <label>
             כניסה
@@ -492,6 +507,9 @@ function EditRow({ rec, onCancel, onSaved }) {
             </button>
             <button className="btn ghost small" onClick={onCancel}>
               ביטול
+            </button>
+            <button className="btn danger small" onClick={onDelete} disabled={busy}>
+              מחיקת הרישום
             </button>
           </div>
         </div>
