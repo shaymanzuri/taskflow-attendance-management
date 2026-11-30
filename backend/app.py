@@ -599,8 +599,9 @@ def attendance_now():
                 "id": str(u["_id"]),
                 "full_name": u["full_name"],
                 "photo": u.get("photo"),
-                # ירוק רק אם רשום כנוכח וגם נמצא בבסיס; כל מצב אחר נחשב "לא בבסיס"
-                "present": checked_in and status == "base",
+                # ירוק אם רשום כנוכח ונמצא בבסיס או "מחוץ לבסיס בתפקיד" (נחשב כנוכח);
+                # כל מצב אחר (מחלה, חופשה, חו"ל...) נחשב "לא בבסיס"
+                "present": checked_in and status in ("base", "duty_out"),
                 "checked_in": checked_in,
                 "status": status,
                 "since": last["check_in"] if checked_in else None,

@@ -241,7 +241,12 @@ function NowBoard() {
 
       <div className="soldier-grid">
         {rows.map((r) => {
-          const label = r.present ? "בבסיס" : r.checked_in ? statusLabel(r.status) : "לא נוכח";
+          // ירוק גם ל"מחוץ לבסיס בתפקיד", אבל הכיתוב נשאר כדי שהמפקד יידע איפה החייל
+          const label = r.checked_in
+            ? r.present && r.status === "base"
+              ? "בבסיס"
+              : statusLabel(r.status)
+            : "לא נוכח";
           return (
             <article
               key={r.id}
