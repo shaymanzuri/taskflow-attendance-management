@@ -2,6 +2,7 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -47,12 +48,28 @@ ATT_STATUSES = {
     "vacation": "חופשה",
     "duty_out": "מחוץ לבסיס בתפקיד",
     "special": "מיוחדת",
+    "abroad": "חו\"ל",
+}
+
+# סוגי רישום בלוח המשמרות. "work" = מגיע ליחידה בשעות מסוימות, השאר = יום שלם מחוץ ליחידה
+SHIFT_KINDS = {
+    "work": "מגיע ליחידה",
+    "vacation": "חופש",
+    "release": "הפנייה",
+    "course": "קורס",
+    "duty_out": "בתפקיד מחוץ ליחידה",
 }
 
 LEGACY_SLOTS = {"morning": ("06:00", "12:00"), "noon": ("12:00", "18:00"), "evening": ("18:00", "24:00")}
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$|^24:00$")
 MAX_PHOTO_CHARS = 400_000
 PHOTO_RE = re.compile(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
+
+# כתובות IP (או טווחים כמו 203.0.113.0/24) שמהן מותר לרשום נוכחות "בבסיס", מופרדות בפסיק.
+# אם הרשימה ריקה אין הגבלה. מגדירים במשתנה סביבה ALLOWED_BASE_IPS (ב-Render או ב-.env).
+# TRUSTED_PROXY_HOPS = כמה שרתי ביניים (Proxy) מול השרת; נקבע לפי מה שמוצג ב-/api/my-ip.
+ALLOWED_BASE_IPS_RAW = os.environ.get("ALLOWED_BASE_IPS", "")
+TRUSTED_PROXY_HOPS = int(os.environ.get("TRUSTED_PROXY_HOPS", "1"))
 
 COMMANDER_USERNAME = "bensimon"
 COMMANDER_DEFAULT_PASSWORD = "Aa123456"
@@ -378,12 +395,71 @@ def read_status(body, default="base"):
     return status if status in ATT_STATUSES else None
 
 
+def _parse_allowed_networks(raw):
+    nets = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            print(f"ALLOWED_BASE_IPS: ערך לא תקין, מדלג: {part}")
+    return nets
+
+
+ALLOWED_BASE_NETS = _parse_allowed_networks(ALLOWED_BASE_IPS_RAW)
+
+
+def client_ip():
+    """כתובת ה-IP של הלקוח. מאחורי Proxy (כמו Render) לוקחים את הערך ב-X-Forwarded-For
+    במיקום שה-Proxy שלנו הוסיף (מהסוף), ולא את הערך הראשון שהלקוח יכול לזייף בעצמו."""
+    forwarded = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
+    raw = forwarded[-TRUSTED_PROXY_HOPS] if len(forwarded) >= TRUSTED_PROXY_HOPS else request.remote_addr
+    try:
+        return ipaddress.ip_address(raw)
+    except ValueError:
+        return None
+
+
+def base_allowed():
+    """האם הבקשה הנוכחית מגיעה ממחשב שמורשה לרשום נוכחות בבסיס."""
+    if not ALLOWED_BASE_NETS:
+        return True
+    ip = client_ip()
+    if ip is None:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in ALLOWED_BASE_NETS if net.version == ip.version)
+
+
+BASE_DENIED_MSG = 'אפשר לרשום נוכחות "בבסיס" רק ממחשבי היחידה. ממכשיר אחר אפשר לבחור סטטוס אחר.'
+
+
+@app.get("/api/my-ip")
+@auth_required()
+def my_ip():
+    """עוזר להגדרה: מראה איזו כתובת השרת רואה אצלך ומה מגיע ב-X-Forwarded-For."""
+    return jsonify(
+        {
+            "detected_ip": str(client_ip()),
+            "remote_addr": request.remote_addr,
+            "x_forwarded_for": request.headers.get("X-Forwarded-For", ""),
+            "restriction_active": bool(ALLOWED_BASE_NETS),
+            "base_allowed": base_allowed(),
+        }
+    )
+
+
 @app.post("/api/attendance/check-in")
 @auth_required("user")
 def check_in():
     status = read_status(request.get_json(silent=True) or {})
     if status is None:
         return error("סטטוס לא תקין")
+    if status == "base" and not base_allowed():
+        return error(BASE_DENIED_MSG, 403)
     auto_close_stuck_attendance()
     try:
         attendance_c.insert_one(
@@ -406,6 +482,8 @@ def change_status():
     status = read_status(request.get_json(silent=True) or {}, default=None)
     if status is None:
         return error("סטטוס לא תקין")
+    if status == "base" and not base_allowed():
+        return error(BASE_DENIED_MSG, 403)
     res = attendance_c.update_one(
         {"user_id": g.user["_id"], "open": True}, {"$set": {"status": status}}
     )
@@ -468,7 +546,7 @@ def my_attendance():
     rows = attendance_c.find({"user_id": g.user["_id"]}).sort("check_in", -1).limit(60)
     records = [att_row(r) for r in rows]
     open_rec = next((r for r in records if r["check_out"] is None), None)
-    return jsonify({"open": open_rec, "records": records})
+    return jsonify({"open": open_rec, "records": records, "base_allowed": base_allowed()})
 
 
 @app.get("/api/attendance/today")
@@ -513,7 +591,11 @@ def attendance_report():
     except (KeyError, ValueError):
         return error("יש לבחור תאריך התחלה וסיום")
 
-    query = {"check_in": {"$gte": start.isoformat(), "$lt": end.isoformat()}}
+    # כולל גם רישומים שהתחילו לפני תחילת הטווח וגלשו לתוכו (למשל כניסה בלילה שלפני)
+    query = {
+        "check_in": {"$lt": end.isoformat()},
+        "$or": [{"check_out": None}, {"check_out": {"$gte": start.isoformat()}}],
+    }
     user_id = request.args.get("user_id")
     if user_id:
         uid = oid(user_id)
@@ -582,6 +664,29 @@ def edit_attendance(rec_id):
         rid,
         f"{rec['check_in']}/{rec['check_out']} -> {new_in.isoformat()}/"
         f"{new_out.isoformat() if new_out else None} | {reason}",
+    )
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/attendance/<rec_id>")
+@auth_required("commander")
+def delete_attendance(rec_id):
+    """המפקד מוחק רישום נוכחות (למשל רישום שגוי). חובה לציין סיבה, והמחיקה נשמרת ביומן."""
+    rid = oid(rec_id)
+    rec = attendance_c.find_one({"_id": rid}) if rid else None
+    if rec is None:
+        return error("הרישום לא נמצא", 404)
+    body = request.get_json(silent=True) or {}
+    reason = str(body.get("reason", "")).strip()
+    if not reason:
+        return error("חובה לציין סיבה למחיקה")
+    attendance_c.delete_one({"_id": rid})
+    audit(
+        "attendance_delete",
+        "attendance",
+        rid,
+        f"{names_map().get(rec['user_id'], '?')} | {rec['check_in']}/{rec['check_out']} "
+        f"| {rec.get('status', 'base')} | {reason}",
     )
     return jsonify({"ok": True})
 
@@ -1016,7 +1121,13 @@ def shift_row(r, names=None):
     start, end = r.get("start"), r.get("end")
     if not start and r.get("slot") in LEGACY_SLOTS:
         start, end = LEGACY_SLOTS[r["slot"]]
-    row = {"id": str(r["_id"]), "date": r["date"], "start": start, "end": end}
+    row = {
+        "id": str(r["_id"]),
+        "date": r["date"],
+        "start": start,
+        "end": end,
+        "kind": r.get("kind", "work"),
+    }
     if names is not None:
         row["user_id"] = str(r["user_id"])
         row["user_name"] = names.get(r["user_id"], "?")
@@ -1058,15 +1169,21 @@ def set_shift():
     body = request.get_json(silent=True) or {}
     date = str(body.get("date", ""))
     start, end = str(body.get("start", "")), str(body.get("end", ""))
+    kind = str(body.get("kind", "work"))
+    if kind not in SHIFT_KINDS:
+        return error("סוג רישום לא תקין")
     if not valid_date(date):
         return error("תאריך לא תקין")
-    if not (TIME_RE.match(start) and TIME_RE.match(end)) or start == "24:00":
-        return error("שעות לא תקינות")
-    if end == "00:00":
-        end = "24:00"  # חצות בסוף היום
-    length = to_minutes(end) - to_minutes(start)
-    if length <= 0:
-        return error("שעת הסיום חייבת להיות אחרי שעת ההתחלה")
+    if kind == "work":
+        if not (TIME_RE.match(start) and TIME_RE.match(end)) or start == "24:00":
+            return error("שעות לא תקינות")
+        if end == "00:00":
+            end = "24:00"  # חצות בסוף היום
+        length = to_minutes(end) - to_minutes(start)
+        if length <= 0:
+            return error("שעת הסיום חייבת להיות אחרי שעת ההתחלה")
+    else:
+        start = end = None  # חופש / הפנייה / קורס / תפקיד חוץ: יום שלם, בלי שעות
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=2))).date()  # קירוב לשעון ישראל
     day = dt.date.fromisoformat(date)
     if day < today - dt.timedelta(days=1):
@@ -1076,7 +1193,14 @@ def set_shift():
     # רישום אחד ליום לכל חייל: רישום חדש מחליף את הקודם
     shifts_c.delete_many({"user_id": g.user["_id"], "date": date})
     res = shifts_c.insert_one(
-        {"user_id": g.user["_id"], "date": date, "start": start, "end": end, "created_at": now_iso()}
+        {
+            "user_id": g.user["_id"],
+            "date": date,
+            "kind": kind,
+            "start": start,
+            "end": end,
+            "created_at": now_iso(),
+        }
     )
     return jsonify({"id": str(res.inserted_id)}), 201
 

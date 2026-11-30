@@ -6,6 +6,7 @@ import {
   statusLabel,
   TZ,
   fmtDate,
+  fmtDateSpan,
   fmtTime,
   duration,
   toLocalInput,
@@ -28,7 +29,7 @@ function useNow() {
 
 /* ------------------------------------------------------------ חייל */
 function UserAttendance() {
-  const [data, setData] = useState({ open: null, records: [] });
+  const [data, setData] = useState({ open: null, records: [], base_allowed: true });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("base");
@@ -47,7 +48,7 @@ function UserAttendance() {
     setError("");
     try {
       if (data.open) await api.checkOut();
-      else await api.checkIn(status);
+      else await api.checkIn(chosen);
       await load();
     } catch (e) {
       setError(e.message);
@@ -71,7 +72,9 @@ function UserAttendance() {
   }
 
   const present = !!data.open;
-  const chosen = present ? data.open.status : status;
+  const baseOk = data.base_allowed !== false;
+  // ממכשיר שאינו מורשה לא אפשר לבחור "בבסיס" (השרת גם אוכף זאת)
+  const chosen = present ? data.open.status : !baseOk && status === "base" ? "duty_out" : status;
 
   return (
     <section>
@@ -92,12 +95,17 @@ function UserAttendance() {
             onChange={(e) => pickStatus(e.target.value)}
           >
             {ATT_STATUSES.map((st) => (
-              <option key={st.id} value={st.id}>
+              <option key={st.id} value={st.id} disabled={st.id === "base" && !baseOk}>
                 {st.label}
               </option>
             ))}
           </select>
         </label>
+        {!baseOk && (
+          <p className="muted">
+            רישום "בבסיס" אפשרי רק ממחשבי היחידה. ממכשיר זה אפשר לבחור סטטוס אחר.
+          </p>
+        )}
 
         <button
           className={`punch ${present ? "out" : "in"}`}
@@ -127,7 +135,7 @@ function UserAttendance() {
             <tbody>
               {data.records.map((r) => (
                 <tr key={r.id}>
-                  <td>{fmtDate(r.check_in)}</td>
+                  <td>{fmtDateSpan(r.check_in, r.check_out)}</td>
                   <td>{fmtTime(r.check_in)}</td>
                   <td>
                     {r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}
@@ -302,12 +310,30 @@ function Report() {
     load();
   }, [load]);
 
+  async function removeRecord(r) {
+    const reason = window.prompt(
+      `מחיקת רישום הנוכחות של ${r.full_name} (${fmtDateSpan(r.check_in, r.check_out)} ${fmtTime(r.check_in)}).\nהפעולה אינה הפיכה. סיבה למחיקה (חובה, נשמרת ביומן):`
+    );
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError("חובה לציין סיבה למחיקה");
+      return;
+    }
+    setError("");
+    try {
+      await api.deleteAttendance(r.id, reason.trim());
+      load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   function exportCsv() {
     downloadCsv(`attendance_${from}_${to}.csv`, [
       ["שם", "תאריך", "כניסה", "יציאה", "משך", "סטטוס", "הערה"],
       ...rows.map((r) => [
         r.full_name,
-        fmtDate(r.check_in),
+        fmtDateSpan(r.check_in, r.check_out),
         fmtTime(r.check_in),
         r.check_out ? fmtTime(r.check_out) : "",
         r.check_out ? duration(r.check_in, r.check_out) : "",
@@ -379,7 +405,7 @@ function Report() {
                 ) : (
                   <tr key={r.id}>
                     <td>{r.full_name}</td>
-                    <td>{fmtDate(r.check_in)}</td>
+                    <td>{fmtDateSpan(r.check_in, r.check_out)}</td>
                     <td>{fmtTime(r.check_in)}</td>
                     <td>{r.check_out ? fmtTime(r.check_out) : <em>עדיין רשום</em>}</td>
                     <td>{duration(r.check_in, r.check_out)}</td>
@@ -392,6 +418,9 @@ function Report() {
                     <td>
                       <button className="btn small ghost" onClick={() => setEditing(r.id)}>
                         תיקון
+                      </button>{" "}
+                      <button className="btn small danger" onClick={() => removeRecord(r)}>
+                        מחיקה
                       </button>
                     </td>
                   </tr>

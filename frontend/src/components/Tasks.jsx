@@ -131,11 +131,15 @@ function Notes({ task, onAdded }) {
         </ul>
       )}
       <form className="note-form" onSubmit={add}>
-        <input
+        <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="כתיבת הערה…"
+          placeholder="כתיבת הערה… (Enter לשורה חדשה, Ctrl+Enter לשליחה)"
           maxLength={1000}
+          rows={2}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !busy) add(e);
+          }}
         />
         <button className="btn small primary" disabled={busy || !text.trim()}>
           שליחה
@@ -386,7 +390,7 @@ function CommanderTasks() {
         </label>
         <label className="wide">
           פרטים (לא חובה)
-          <input value={form.description} onChange={set("description")} />
+          <textarea rows={3} value={form.description} onChange={set("description")} />
         </label>
         <button className="btn primary" disabled={busy}>
           הוספת משימה
@@ -523,7 +527,7 @@ function CommanderTasks() {
                             </label>
                             <label className="wide">
                               פרטים
-                              <input value={editForm.description} onChange={setEdit("description")} />
+                              <textarea rows={3} value={editForm.description} onChange={setEdit("description")} />
                             </label>
                             <div className="row-actions">
                               <button className="btn primary">שמירת שינויים</button>

@@ -57,6 +57,8 @@ export const api = {
   attendanceReport: (params) => request("/attendance/report", { params }),
   editAttendance: (id, body) =>
     request(`/attendance/${id}`, { method: "PATCH", body }),
+  deleteAttendance: (id, reason) =>
+    request(`/attendance/${id}`, { method: "DELETE", body: { reason } }),
 
   users: () => request("/users"),
   createUser: (body) => request("/users", { method: "POST", body }),
@@ -80,8 +82,8 @@ export const api = {
 
   myShifts: (from, to) => request("/shifts/mine", { params: { from, to } }),
   allShifts: (from, to) => request("/shifts", { params: { from, to } }),
-  setShift: (date, start, end) =>
-    request("/shifts", { method: "POST", body: { date, start, end } }),
+  setShift: (date, start, end, kind = "work") =>
+    request("/shifts", { method: "POST", body: { date, start, end, kind } }),
   deleteShift: (id) => request(`/shifts/${id}`, { method: "DELETE" }),
 
   audit: () => request("/audit"),

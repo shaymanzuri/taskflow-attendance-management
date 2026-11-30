@@ -12,6 +12,16 @@ export const fmtTime = (iso) =>
       })
     : "—";
 
+// תאריך של רגע מסוים (YYYY-MM-DD) לפי שעון ישראל
+const ymdIL = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+
+// תאריך הרישום: אם היציאה ביום אחר (למשל כניסה ב-21:00 ויציאה אחרי חצות) מציג את שני התאריכים
+export function fmtDateSpan(checkIn, checkOut) {
+  if (!checkIn) return "—";
+  if (!checkOut || ymdIL(checkIn) === ymdIL(checkOut)) return fmtDate(checkIn);
+  return `${fmtDate(checkIn)} – ${fmtDate(checkOut)}`;
+}
+
 export const fmtDateTime = (iso) =>
   iso ? `${fmtDate(iso)} ${fmtTime(iso)}` : "—";
 
@@ -66,6 +76,7 @@ export const ATT_STATUSES = [
   { id: "duty_out", label: "מחוץ לבסיס בתפקיד" },
   { id: "vacation", label: "חופשה" },
   { id: "special", label: "מיוחדת" },
+  { id: "abroad", label: 'חו"ל' },
 ];
 export const statusLabel = (id) => ATT_STATUSES.find((s) => s.id === (id || "base"))?.label || "—";
 

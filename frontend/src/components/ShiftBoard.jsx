@@ -19,6 +19,24 @@ function ShiftText({ start, end }) {
     </>
   );
 }
+// סוגי רישום: "work" = מגיע ליחידה בשעות מסוימות, השאר = יום שלם מחוץ ליחידה
+export const SHIFT_KINDS = [
+  { id: "work", label: "מגיע ליחידה" },
+  { id: "vacation", label: "חופש" },
+  { id: "release", label: "הפנייה" },
+  { id: "course", label: "קורס" },
+  { id: "duty_out", label: "בתפקיד מחוץ ליחידה" },
+];
+const kindLabel = (id) => SHIFT_KINDS.find((k) => k.id === id)?.label || "";
+
+function ShiftInfo({ shift }) {
+  return !shift.kind || shift.kind === "work" ? (
+    <ShiftText start={shift.start} end={shift.end} />
+  ) : (
+    <span className="shift-off">{kindLabel(shift.kind)}</span>
+  );
+}
+
 const WEEKDAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 
 const addDays = (ymd, n) =>
@@ -91,7 +109,7 @@ export default function ShiftBoard({ user }) {
       </div>
       <p className="muted shift-sub">
         {fmtDay(days[0])} – {fmtDay(days[6])}
-        {!commander && " · בחר שעת התחלה וסיום חופשית."}
+        {!commander && " · בחר שעות הגעה, או סמן חופש / הפנייה / קורס / תפקיד מחוץ ליחידה."}
       </p>
 
       {error && <p className="error" role="alert">{error}</p>}
@@ -139,7 +157,7 @@ function CommanderDay({ date, label, today, list }) {
           {list.map((x) => (
             <span key={x.id} className="shift-person">
               <span>{x.user_name}</span>
-              <ShiftText start={x.start} end={x.end} />
+              <ShiftInfo shift={x} />
             </span>
           ))}
         </div>
@@ -151,18 +169,24 @@ function CommanderDay({ date, label, today, list }) {
 function SoldierDay({ date, label, today, mine, onChanged, onError }) {
   const [start, setStart] = useState(mine?.start || "");
   const [end, setEnd] = useState(mine?.end || "");
+  const [kind, setKind] = useState(mine?.kind || "work");
   const [busy, setBusy] = useState(false);
   const past = date < today;
 
   useEffect(() => {
     setStart(mine?.start || "");
     setEnd(mine?.end || "");
-  }, [mine?.start, mine?.end]);
+    setKind(mine?.kind || "work");
+  }, [mine?.start, mine?.end, mine?.kind]);
 
-  const len = lengthOf(start, end);
+  const isWork = kind === "work";
+  const len = isWork ? lengthOf(start, end) : null;
   const invalid = len != null && len <= 0;
-  const dirty = start !== (mine?.start || "") || end !== (mine?.end === "24:00" ? "00:00" : mine?.end || "");
-  const canSave = !!start && !!end && !invalid && !busy && dirty;
+  const savedKind = mine?.kind || "work";
+  const dirty =
+    kind !== savedKind ||
+    (isWork && (start !== (mine?.start || "") || end !== (mine?.end === "24:00" ? "00:00" : mine?.end || "")));
+  const canSave = !busy && dirty && (isWork ? !!start && !!end && !invalid : true);
 
   async function run(fn) {
     setBusy(true);
@@ -181,24 +205,38 @@ function SoldierDay({ date, label, today, mine, onChanged, onError }) {
     <div className={`shift-row ${mine ? "has" : ""}`}>
       <DayLabel date={date} label={label} today={today} />
       <div className="shift-edit">
-        <input
-          type="time"
-          value={start}
-          onChange={(e) => {
-            const v = e.target.value;
-            setStart(v);
-          }}
-          aria-label={`${label} משעה`}
+        <select
+          className="shift-kind"
+          value={kind}
+          onChange={(e) => setKind(e.target.value)}
+          aria-label={`${label} סוג רישום`}
           disabled={past || busy}
-        />
-        <span className="sep">עד</span>
-        <input
-          type="time"
-          value={end === "24:00" ? "00:00" : end}
-          onChange={(e) => setEnd(e.target.value)}
-          aria-label={`${label} עד שעה`}
-          disabled={past || busy}
-        />
+        >
+          {SHIFT_KINDS.map((k) => (
+            <option key={k.id} value={k.id}>
+              {k.label}
+            </option>
+          ))}
+        </select>
+        {isWork && (
+          <>
+            <input
+              type="time"
+              value={start}
+              onChange={(e) => setStart(e.target.value)}
+              aria-label={`${label} משעה`}
+              disabled={past || busy}
+            />
+            <span className="sep">עד</span>
+            <input
+              type="time"
+              value={end === "24:00" ? "00:00" : end}
+              onChange={(e) => setEnd(e.target.value)}
+              aria-label={`${label} עד שעה`}
+              disabled={past || busy}
+            />
+          </>
+        )}
         {len != null && (
           <span className={`shift-len ${invalid ? "bad" : ""}`}>
             {invalid
@@ -208,12 +246,12 @@ function SoldierDay({ date, label, today, mine, onChanged, onError }) {
         )}
         {mine && !dirty && (
           <span className="shift-saved">
-            <ShiftText start={mine.start} end={mine.end} />
+            <ShiftInfo shift={mine} />
           </span>
         )}
         {!past && (
           <span className="shift-actions">
-            <button className="btn small primary" disabled={!canSave} onClick={() => run(() => api.setShift(date, start, end))}>
+            <button className="btn small primary" disabled={!canSave} onClick={() => run(() => api.setShift(date, start, end, kind))}>
               {mine ? "עדכן" : "שמור"}
             </button>
             {mine && (
